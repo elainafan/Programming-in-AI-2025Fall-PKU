@@ -1,0 +1,143 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Lab 4 实验报告}}
+
+\begin{document}
+\reporttitle{Lab 4：Python 扩展封装}{pybind11、NumPy 互操作与算子单元测试}
+
+\begin{reportsummary}
+本实验把前几次作业中的 CUDA Tensor 与七类算子封装为 Python 扩展 \code{mytensor}。Python 端可以在 NumPy 与自定义 Tensor 之间交换数据，并调用激活、全连接、卷积、池化、Softmax 和交叉熵。所有算子均以 PyTorch 为参考实现进行单元测试。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+\begin{table}[H]
+\centering
+\caption{Lab 4 构建与测试环境}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，build 26200 \\
+硬件 & Intel Core i7-14650HX，15.8 GB RAM，RTX 4060 Laptop GPU 8 GB \\
+原生工具链 & CUDA Toolkit 12.4，MSVC 19.44，CMake 4.2.0，pybind11 3.0.1 \\
+Python 测试环境 & Python 3.11.11，NumPy 2.4.1，PyTorch 2.9.1+cpu，pytest 9.0.1 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+PyTorch 只在 CPU 上生成参考结果；自定义扩展仍在 GPU 上执行，再把输出复制回 NumPy 进行比较。
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\caption{Lab 4 主要目录}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+路径 & 作用 \\
+\midrule
+\code{src/} & CMake 配置、Tensor、CUDA 算子与 pybind11 绑定 \\
+\code{test/} & 七类算子的 PyTorch 对照测试 \\
+\code{data/mnist.py} & MNIST 到 NumPy、自定义 Tensor 的转换示例 \\
+\code{report-assets/} & 单元测试终端截图 \\
+\code{实验报告.tex}、\code{实验报告.pdf} & 实验报告源码与编译成品 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{实验目标}
+
+作业要求完成以下工作：
+
+\begin{enumerate}
+  \item 用 pybind11 暴露 Tensor，使 Python 能创建并操作自定义对象；
+  \item 封装 Sigmoid、ReLU、全连接、卷积、池化、Softmax 和交叉熵；
+  \item 读取 MNIST，转换为 NumPy 后再转入自定义 Tensor；
+  \item 使用 PyTorch 对上述算子进行单元测试。
+\end{enumerate}
+
+扩展使用 C++20、CUDA、CMake 和 pybind11 构建。数值比较容差为 \code{atol=1e-5}、\code{rtol=1e-5}。
+
+\section{Python 绑定}
+
+\subsection{Tensor 与 NumPy}
+
+\code{Tensor.from\_numpy()} 接收 C-contiguous 的 \code{float32} 数组，根据数组维度构造 Tensor，并把数据复制到 GPU。反向转换 \code{numpy()} 创建新的 NumPy 数组，再按 Tensor 所在设备选择主机复制或设备到主机复制。
+
+\begin{lstlisting}[language=C++]
+py::array_t<float> tensor2numpy(const Tensor& tensor);
+Tensor numpy2tensor(
+    py::array_t<float,
+        py::array::c_style | py::array::forcecast> array);
+\end{lstlisting}
+
+转换采用复制语义，Python 数组和 Tensor 不共享所有权。这样避免了 Python 对象释放后留下悬空设备指针，也省去了处理任意 NumPy stride 的复杂度。
+
+\subsection{模块接口}
+
+\code{PYBIND11\_MODULE} 暴露以下两层接口：
+
+\begin{itemize}
+  \item 顶层 \code{TensorDevice} 与 \code{Tensor}，包含设备迁移、形状查询、NumPy 互转和 ReLU/Sigmoid；
+  \item 子模块 \code{mytensor.nn}，包含全连接、卷积、最大池化、Softmax 与交叉熵的前向或反向函数。
+\end{itemize}
+
+卷积接口接收 padding 和 stride；最大池化接口接收核大小和 stride。绑定层负责检查形状、分配输出 Tensor，并把底层指针传给 CUDA 实现。
+
+\section{MNIST 数据转换}
+
+\code{data/mnist.py} 使用 torchvision 读取训练集和测试集，先转换为 \code{float32} NumPy 数组，再调用 \code{Tensor.from\_numpy()}。数据路径不依赖 PyTorch Tensor 作为自定义算子的输入，因此验证了作业要求的 NumPy 互操作链路。
+
+该文件只负责读取和转换，并未在本次作业中训练网络；训练和自动微分属于后续实验。
+
+\section{单元测试}
+
+\subsection{对照方法}
+
+每个测试先用同一组 NumPy 随机数据构造 PyTorch Tensor 与自定义 Tensor，再比较两条路径。反向测试向两边传入相同的上游梯度，覆盖：
+
+\begin{itemize}
+  \item ReLU、Sigmoid 的前向与反向；
+  \item 全连接的输出及 $X$、$W$、$b$ 梯度；
+  \item 卷积在不同 padding、stride 下的输出及三类梯度；
+  \item 最大池化的输出与输入梯度；
+  \item Softmax 前向；
+  \item 交叉熵损失与 logits 梯度。
+\end{itemize}
+
+随机数据不会刻意避开负数或非方形张量。卷积与池化测试还改变空间参数，以避免实现只对作业示例尺寸有效。
+
+\subsection{复验结果}
+
+在干净的 Release 构建目录加载扩展后，本次运行得到 13 项测试全部通过。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{report-assets/pytest.png}
+\caption{Lab 4 单元测试结果}
+\end{figure}
+
+这组测试同时验证了扩展加载、NumPy 数据复制、CUDA 算子调用和结果回传。它比 Lab 3 的打印式检查更严格，因为每个输出都与 PyTorch 标准算子进行数值比较。
+
+\section{构建与运行}
+
+\begin{lstlisting}[language=bash]
+cmake -S src -B build
+cmake --build build --config Release
+
+$env:PYTHONPATH = "$(Resolve-Path build/Release)"
+python -m pytest -q test
+\end{lstlisting}
+
+在 Windows 上，\code{mytensor} 的 Python 版本和构建时使用的解释器必须一致。运行测试前还需要保证 CUDA 运行库可以被动态链接器找到。
+
+\section{结论}
+
+本实验完成了 CUDA 代码到 Python 的调用边界，并以 13 项单元测试确认七类算子的正反向结果。当前 NumPy 转换使用完整复制，接口清楚且便于调试；若继续优化训练性能，可以再考虑固定内存、异步复制和零拷贝视图，但这些不属于本次作业要求。
+
+\end{document}

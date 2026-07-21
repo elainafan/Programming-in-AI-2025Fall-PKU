@@ -1,0 +1,157 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Lab 3 实验报告}}
+
+\begin{document}
+\reporttitle{Lab 3：卷积网络基础算子}{CUDA、cuBLAS 与正反向传播}
+
+\begin{reportsummary}
+本实验实现全连接、二维卷积、最大池化、Softmax 与交叉熵的核心计算。全连接和卷积中的矩阵乘法由 cuBLAS 完成，卷积使用 \code{im2col}/\code{col2im} 将滑动窗口转换为矩阵运算，其余部分由 CUDA 核函数和 Thrust 实现。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+\begin{table}[H]
+\centering
+\caption{Lab 3 编译与复验环境}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB RAM \\
+图形处理器 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB 显存，驱动 581.80 \\
+工具链 & CUDA Toolkit 12.4，MSVC 19.44，cuBLAS 与 cuRAND \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\caption{Lab 3 主要文件}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+路径 & 作用 \\
+\midrule
+\code{main.cu} & 五类算子的确定性实例测试 \\
+\code{tensor.h}、\code{tensor.cu} & Tensor 接口、内存管理与设备迁移 \\
+\code{tensor\_kernel.h} & 全连接、卷积、池化和损失函数核心实现 \\
+\code{实验报告.tex}、\code{实验报告.pdf} & 实验报告源码与编译成品 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{实验范围}
+
+作业要求实现五类模块的正反向传播核心函数，并在 \code{main.cu} 中设计实例测试。本实现使用单精度浮点数，并在要求的固定参数之外支持自定义卷积核、padding、stride，以及自定义池化核与步长。Depthwise、dilated、transposed convolution 和 unpooling 不在实现范围内。
+
+\section{核心实现}
+
+\subsection{全连接层}
+
+输入 $X\in\mathbb{R}^{N\times C_{\mathrm{in}}}$、权重 $W\in\mathbb{R}^{C_{\mathrm{out}}\times C_{\mathrm{in}}}$ 和偏置 $b$ 的前向计算为
+
+\[
+Y=XW^\mathsf{T}+b.
+\]
+
+反向传播分别计算
+
+\[
+\mathrm{d}X=\mathrm{d}Y\,W,\qquad
+\mathrm{d}W=\mathrm{d}Y^\mathsf{T}X,\qquad
+\mathrm{d}b=\sum_{n=1}^{N}\mathrm{d}Y_n.
+\]
+
+\code{sgem()} 对 \code{cublasSgemm} 做了一层行主序适配。偏置通过全一向量与 $b$ 的矩阵乘法广播到整个 batch。
+
+\subsection{二维卷积}
+
+\code{im2col} 为输出特征图中的每一个位置展开对应感受野，越过输入边界的位置填零。展开结果的形状为
+
+\[
+(C K_H K_W)\times(H_{\mathrm{out}}W_{\mathrm{out}}).
+\]
+
+卷积核重排为 $K\times(CK_HK_W)$ 后，前向卷积可写成一次矩阵乘法。反向传播中，$\mathrm{d}W$ 由输出梯度与列矩阵相乘得到；$\mathrm{d}X$ 先计算列矩阵梯度，再通过 \code{col2im} 把重叠窗口的贡献累加回原输入位置。每个 batch 样本共用同一组权重，权重和偏置梯度跨样本累加。
+
+\subsection{最大池化}
+
+前向核函数遍历池化窗口并记录最大值。反向时再次寻找窗口最大值，只把对应的上游梯度写回最大值位置，其余位置为零。测试所用窗口不重叠；实现仍允许配置核大小和 stride。
+
+\subsection{Softmax 与交叉熵}
+
+Softmax 先减去每行最大值，再指数化并归一化：
+
+\[
+p_{n,c} =
+\frac{\exp(z_{n,c}-\max_j z_{n,j})}
+{\sum_j \exp(z_{n,j}-\max_k z_{n,k})}.
+\]
+
+减去最大值避免较大 logit 使指数溢出。交叉熵对 batch 求均值，并将 Softmax 与交叉熵的反向合并为
+
+\[
+\frac{\partial L}{\partial z_{n,c}}
+=
+\frac{p_{n,c}-\mathbb{1}[c=y_n]}{N}.
+\]
+
+\section{测试设计}
+
+测试使用固定 cuRAND 种子，保证每次运行输入一致。各模块配置如下：
+
+\begin{table}[H]
+\centering
+\caption{实例测试配置}
+\begin{tabularx}{0.94\linewidth}{lYY}
+\toprule
+模块 & 输入与参数 & 检查内容 \\
+\midrule
+全连接 & $2\times3$ 输入，输出维度 2 & 输出、输入梯度、权重梯度、偏置梯度 \\
+卷积 & $1\times1\times3\times4$，$3\times3$ 核，padding 1 & 输出尺寸保持 $3\times4$，检查三类梯度 \\
+最大池化 & $1\times4\times4$，$2\times2$ 核，stride 2 & 每个窗口最大值与梯度落点 \\
+Softmax & $2\times3$ logits & 每行概率和是否为 1 \\
+交叉熵 & $2\times3$ 概率，标签为 0 和 2 & 标量损失及合并梯度 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{实验结果}
+
+本次重新编译并运行 CUDA 程序后，得到以下关键结果：
+
+\begin{itemize}
+  \item 全连接层输出为 $(1.1532,0.9037)$ 和 $(1.3388,1.1262)$，偏置梯度为 $(2,2)$；
+  \item 卷积输出保持 $3\times4$，首行为 $(1.4922,1.7930,1.8034,0.8262)$，偏置梯度为 12；
+  \item 最大池化输出为 $(0.9748,0.8535;0.6530,0.6245)$，每个 $2\times2$ 窗口恰有一个位置接收单位梯度；
+  \item Softmax 两行概率和均打印为 $1.0000$；
+  \item 交叉熵损失为 $1.1317$，合并反向梯度为
+\end{itemize}
+
+\[
+\begin{bmatrix}
+-0.3624 & 0.1831 & 0.1793\\
+0.1636 & 0.1475 & -0.3111
+\end{bmatrix}.
+\]
+
+梯度的每一行和为零，符合 Softmax 交叉熵的性质。卷积、全连接和池化的输出维度也与公式一致。Lab 3 的测试以确定性实例和代数不变量为主；下一次作业中再通过 pybind11 封装后，与 PyTorch 的七组标准算子进行了逐项单元测试。
+
+\section{编译与复现}
+
+\begin{lstlisting}[language=bash]
+nvcc -std=c++17 --extended-lambda -Xcompiler=/utf-8 \
+  main.cu tensor.cu -lcublas -lcurand -o build/lab3.exe
+./build/lab3.exe
+\end{lstlisting}
+
+程序会打印所有随机输入、前向输出和反向梯度。固定种子用于复现实验结果，不参与算子实现本身。
+
+\end{document}

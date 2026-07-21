@@ -1,0 +1,130 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Final Project Task 2}}
+
+\begin{document}
+\reporttitle{Final Project Task 2}{PyTorch 数据并行训练}
+
+\begin{reportsummary}
+本任务在 Task 1 的 CIFAR-10 训练流程上加入 \code{nn.DataParallel}。程序检测到多张 GPU 时自动复制模型、切分 batch，并在主设备汇总梯度。实验保留了单卡与四卡运行记录，同时单独说明硬件差异和 batch size 对比较结果的影响。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+当前代码检查使用 Windows 11、Python 3.12.7、PyTorch 2.8.0+cu128 与一张 8 GB NVIDIA GeForce RTX 4060 Laptop GPU。历史结果来自两套设备：单卡实验使用一张 8 GB NVIDIA GPU，四卡实验使用另一台多 GPU 机器。原始日志没有留下具体 GPU 型号、处理器与软件版本，因此表中的时间只作为当次运行记录，不用于跨机器计算严格加速比。
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+项目 & 当前代码检查配置 \\
+\midrule
+操作系统 & Windows 11 专业版，Build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB \\
+显卡 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB，驱动 581.80 \\
+Python & 3.12.7 \\
+计算环境 & PyTorch 2.8.0+cu128，torchvision 0.23.0+cu128，CUDA 可用 \\
+\bottomrule
+\end{tabularx}
+\caption{当前代码检查环境}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+路径 & 内容 \\
+\midrule
+\code{main.py} & 单卡与多卡共用的训练入口 \\
+\code{models.py} & LeNet 与 MiniVGG 网络定义 \\
+\code{utils.py} & 日志、曲线与训练辅助函数 \\
+\code{results\_*/} & 单卡实验曲线 \\
+\code{multi\_results\_*/} & 多卡实验曲线 \\
+\code{Task2.tex}、\code{Task2.pdf} & 实验报告源码与成品 \\
+\bottomrule
+\end{tabularx}
+\caption{Task 2 文件结构}
+\end{table}
+
+\section{并行方案}
+
+本任务选择数据并行。每一步训练包含四个阶段：
+
+\begin{enumerate}
+  \item 将当前 batch 沿样本维切分到多张 GPU；
+  \item 在各设备保留同一模型副本，分别完成前向与反向；
+  \item 将梯度归约到主设备；
+  \item 由同一个优化器更新主模型参数，并在下一步重新同步副本。
+\end{enumerate}
+
+代码在模型移入主设备后读取可用 GPU 数量。设备数大于 1 时才用 \code{nn.DataParallel} 包装模型；单卡路径与 Task 1 保持一致。
+
+保存检查点时，包装后的模型从 \code{model.module} 取得参数；加载时也根据包装状态选择目标对象。这样保存的权重不依赖 \code{DataParallel} 额外增加的模块前缀。
+
+\section{控制变量}
+
+数据划分、增强、模型、损失函数、SGD 参数和余弦学习率调度均沿用 Task 1。训练集、验证集和测试集仍严格分离。
+
+保留的实验记录来自两个硬件环境：单卡实验使用一张 8 GB NVIDIA GPU，四卡实验使用另一台多 GPU 设备。因此，墙钟时间同时受到 GPU 型号、存储和 CPU 数据加载差异影响。表中时间可以说明多卡配置的实际完成时间，但不能把全部差值解释为四卡并行带来的纯加速。
+
+\section{实验结果}
+
+\begin{table}[H]
+\centering
+\caption{单卡与四卡实验记录}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+模型 & 总 batch & GPU 数 & Epoch & 验证准确率 & 测试准确率 & 时间 \\
+\midrule
+LeNet & 64  & 1 & 30 & 70.32\% & 70.26\% & 1362.27 s \\
+LeNet & 64  & 4 & 30 & 71.08\% & 70.90\% & 402.50 s \\
+MiniVGG & 128 & 1 & 50 & 90.17\% & 89.95\% & 8528.34 s \\
+MiniVGG & 128 & 4 & 50 & 91.66\% & 90.48\% & 922.58 s \\
+MiniVGG & 512 & 4 & 50 & 89.50\% & 87.92\% & 314.89 s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tabular}{cc}
+\includegraphics[width=0.47\linewidth]{results_lenet/loss_curve.png} &
+\includegraphics[width=0.47\linewidth]{multi_results_lenet/loss_curve.png}
+\end{tabular}
+\caption{LeNet 单卡（左）与四卡（右）的损失曲线}
+\end{figure}
+
+在总 batch 都为 64 的 LeNet 实验中，两条曲线都正常收敛，测试准确率相差 0.64 个百分点。MiniVGG 的总 batch 为 128 时也保持相近准确率，说明模型复制和梯度归约没有改变训练目标。
+
+四卡 MiniVGG 把总 batch 从 128 增到 512 后，耗时进一步降低，但测试准确率从 90.48\% 降到 87.92\%。此时每个优化步骤看到的样本更多，而每个 epoch 的更新次数减少；仍使用原学习率与调度时，优化轨迹已经不再与小 batch 实验等价。若要公平研究大 batch，应额外测试学习率缩放和 warmup。
+
+\section{复现方式}
+
+入口与 Task 1 相同。程序会根据可见 GPU 数量决定是否启用数据并行：
+
+\begin{lstlisting}[language=bash]
+# 保持总 batch 为 128
+python main.py --model minivgg --epochs 50 \
+  --batch-size 128 --amp \
+  --output-dir multi_results_minivgg
+
+# 四卡大 batch 实验
+python main.py --model minivgg --epochs 50 \
+  --batch-size 512 --amp \
+  --output-dir multi_results_minivgg2
+\end{lstlisting}
+
+需要限制设备时可设置 \code{CUDA\_VISIBLE\_DEVICES}。复现计时对比时，应在同一台机器、相同数据缓存状态下分别暴露一张和多张 GPU；现有历史表格不满足这一严格条件，因此没有报告“纯并行加速比”。
+
+\section{结论}
+
+Task 2 完成了 CIFAR-10 的同步数据并行训练。单卡和四卡路径在相同总 batch 下得到接近的准确率，说明并行逻辑正确；更大的总 batch 能减少墙钟时间，但需要重新匹配优化超参数。由于历史实验跨硬件环境，时间结果只能作为实际运行记录，不能直接归因于 GPU 数量。
+
+\end{document}

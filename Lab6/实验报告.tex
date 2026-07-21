@@ -1,0 +1,150 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Lab 6 实验报告}}
+
+\begin{document}
+\reporttitle{Lab 6：优化器}{MNIST 双层网络上的 SGD 与 Adam}
+
+\begin{reportsummary}
+本实验在 MNIST 上训练一个两层全连接分类器。前向、Softmax 交叉熵、反向梯度和参数更新均由 NumPy 实现，并分别完成 mini-batch SGD 与 Adam。报告使用当前代码重新运行 20 个 epoch 的结果。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+\begin{table}[H]
+\centering
+\caption{Lab 6 复验环境}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB RAM \\
+Python 环境 & Python 3.11.11，NumPy 2.4.1，TorchVision 0.24.1+cpu \\
+执行设备 & CPU；网络前向、反向和优化器均由 NumPy 执行 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\caption{Lab 6 主要文件}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+路径 & 作用 \\
+\midrule
+\code{task0\_operators.py}、\code{task0\_autodiff.py} & 自动微分基础实现 \\
+\code{task1\_optimizer.py} & MNIST 训练、SGD 与 Adam 实验入口 \\
+\code{std\_optimizer.py} & PyTorch 优化器参考实现 \\
+\code{basic\_operator.py}、\code{tensor.py}、\code{device.py} & 计算图和设备抽象 \\
+\code{../docs/assignments/lab6.pdf} & 老师下发的作业要求 \\
+\code{实验报告.tex}、\code{实验报告.pdf} & 实验报告源码与编译成品 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{数据与模型}
+
+\subsection{数据处理}
+
+\code{parse\_mnist()} 使用 torchvision 下载 MNIST，但直接读取数据集内部的图像与标签数组。每张 $28\times28$ 图像展平为 784 维向量，像素转换为 \code{float32} 后除以 255，取值落在 $[0,1]$。训练集和测试集分别包含 60000 与 10000 个样本，测试集不参与参数更新。
+
+\subsection{网络结构}
+
+分类器由两个不含偏置的线性层和一个 ReLU 组成：
+
+\[
+Z_1=XW_1,\qquad
+A_1=\max(Z_1,0),\qquad
+Z_2=A_1W_2.
+\]
+
+输入维度为 784，隐藏层宽度为 100，输出维度为 10。权重由固定随机种子 0 初始化，因此两种优化器从相同参数出发。
+
+\section{损失与梯度}
+
+Softmax 交叉熵先对每行 logits 减去最大值，再使用 log-sum-exp 计算：
+
+\[
+L=-\frac{1}{N}\sum_{i=1}^{N}
+\log\frac{\exp z_{i,y_i}}{\sum_{c=1}^{10}\exp z_{i,c}}.
+\]
+
+对 logits 的梯度为
+
+\[
+\mathrm{d}Z_2=\frac{P-Y}{N},
+\]
+
+其中 $Y$ 是 one-hot 标签。随后按矩阵乘法和 ReLU 的链式法则计算 $\mathrm{d}W_2$、$\mathrm{d}Z_1$ 与 $\mathrm{d}W_1$。
+
+\section{优化器}
+
+\subsection{SGD}
+
+SGD 按顺序遍历大小为 100 的 mini-batch，并执行
+
+\[
+W \leftarrow W-\eta\,\mathrm{d}W.
+\]
+
+本次实验学习率为 0.2。每个 epoch 结束后，对完整训练集和测试集分别计算损失与错误率。
+
+\subsection{Adam}
+
+Adam 为每个参数保存一阶矩 $m$、二阶矩 $v$ 和全局时间步 $t$：
+
+\[
+m_t=\beta_1m_{t-1}+(1-\beta_1)g_t,\qquad
+v_t=\beta_2v_{t-1}+(1-\beta_2)g_t^2.
+\]
+
+偏差修正后，参数更新为
+
+\[
+W_t=W_{t-1}-
+\eta\frac{\widehat m_t}{\sqrt{\widehat v_t}+\epsilon}.
+\]
+
+实现将状态从一个 epoch 传给下一个 epoch，避免每轮重新初始化动量。参数取 $\beta_1=0.9$、$\beta_2=0.999$、$\epsilon=10^{-8}$，学习率为 0.02。
+
+\section{实验结果}
+
+两组实验均训练 20 个 epoch，batch size 为 100。本次重新运行的最终结果如下：
+
+\begin{table}[H]
+\centering
+\caption{第 20 个 epoch 后的结果}
+\begin{tabular}{lcccc}
+\toprule
+优化器 & 训练损失 & 训练错误率 & 测试损失 & 测试错误率 \\
+\midrule
+SGD  & 0.02243 & 0.545\% & 0.08322 & 2.440\% \\
+Adam & 0.12205 & 3.082\% & 0.33932 & 5.020\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+SGD 的测试错误率从第一个 epoch 的 5.85\% 降到 2.44\%，损失整体平稳下降。Adam 的测试错误率在前几个 epoch 已降至约 5\%，但随后损失与错误率出现明显波动；第 20 个 epoch 的结果不如 SGD。
+
+这并不说明 Adam 本身一定弱于 SGD。当前 Adam 学习率 0.02 对该网络偏大，而且训练过程没有打乱 mini-batch；二者叠加会放大更新震荡。若继续调参，应先把 Adam 学习率降到 $10^{-3}$ 量级，再比较相同数据顺序下的收敛速度。
+
+\section{运行方式}
+
+\begin{lstlisting}[language=bash]
+python task1_optimizer.py
+\end{lstlisting}
+
+程序会依次从同一随机初始化训练 SGD 和 Adam，并打印每个 epoch 的训练损失、训练错误率、测试损失与测试错误率。
+
+\section{结论}
+
+本实验完成了两层 ReLU 分类器、数值稳定的 Softmax 交叉熵、mini-batch SGD 和带偏差修正的 Adam。当前参数下 SGD 在 MNIST 上取得 97.56\% 的测试准确率；Adam 的实现能够学习，但超参数仍需调整。测试集只用于评估，没有进入训练或模型选择过程。
+
+\end{document}

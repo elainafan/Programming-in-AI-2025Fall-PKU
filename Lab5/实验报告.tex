@@ -1,0 +1,121 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Lab 5 实验报告}}
+
+\begin{document}
+\reporttitle{Lab 5：自动微分}{运算符、计算图与反向传播}
+
+\begin{reportsummary}
+本实验从计算图的数据结构出发，实现基础运算符的前向计算和梯度规则，再用 DFS 后序遍历得到拓扑序，最后沿反向拓扑序累计梯度。测试包含解析结果、数值梯度检查、广播与批量矩阵乘等情况。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+\begin{table}[H]
+\centering
+\caption{Lab 5 复验环境}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB RAM \\
+Python 环境 & Python 3.11.11，NumPy 2.4.1，pytest 9.0.1 \\
+执行设备 & CPU；本实验的计算图和数值梯度不依赖 CUDA \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\caption{Lab 5 主要文件}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+路径 & 作用 \\
+\midrule
+\code{tensor.py}、\code{basic\_operator.py} & 计算图节点、运算基类和前向缓存 \\
+\code{task1\_operators.py} & 运算符前向与梯度规则 \\
+\code{task2\_autodiff.py} & 拓扑排序、梯度累计与反向传播 \\
+\code{test\_task*.py} & 前向、反向、拓扑序和自动微分测试 \\
+\code{../docs/assignments/lab5.pdf} & 老师下发的作业要求 \\
+\code{report-assets/} & 测试终端截图 \\
+\code{实验报告.tex}、\code{实验报告.pdf} & 实验报告源码与编译成品 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{计算图表示}
+
+\code{Value} 是计算图节点，保存产生该节点的 \code{op} 及输入节点列表；\code{Op} 表示边上的运算，并定义 \code{compute()} 和 \code{gradient()}。用户直接创建的 Tensor 没有 \code{op}，因此是叶节点。
+
+以 $C=A+B$ 为例，$C$ 记录加法操作及输入 $A,B$。前向取出输入的缓存数据执行 \code{compute()}；反向时调用加法的 \code{gradient()}，把上游梯度分别送给两个输入。由多个操作连起来后，节点间自然形成有向无环图。
+
+\section{运算符实现}
+
+\subsection{前向计算}
+
+本次实现逐元素加、乘、除、幂，矩阵乘，转置，reshape，广播，求和，取负，对数，指数和 ReLU。前向路径使用 NumPy 对应运算，但返回值仍由 Tensor 封装，以便继续构图。
+
+\subsection{梯度规则}
+
+逐元素运算直接应用链式法则。矩阵乘 $Z=XY$ 的梯度为
+
+\[
+\mathrm{d}X=\mathrm{d}Z\,Y^\mathsf{T},\qquad
+\mathrm{d}Y=X^\mathsf{T}\mathrm{d}Z.
+\]
+
+实际实现还要处理 batch 维广播。当输出梯度比原输入多出前导维，或原输入某一维为 1 时，\code{\_sum\_to\_shape()} 会沿这些轴求和，使梯度恢复为输入形状。
+
+广播与求和互为对应操作：广播的梯度要沿被扩展的轴求和；求和的梯度先恢复被删除的维，再广播到输入形状。reshape 和 transpose 的梯度分别使用逆 reshape 与逆置换。
+
+\section{拓扑排序与反向传播}
+
+\subsection{拓扑排序}
+
+\code{find\_topo\_sort()} 从输出节点开始进行 DFS。节点的所有输入访问完毕后，才把该节点加入列表，因此得到从叶节点到输出节点的后序。反向传播时逆序遍历即可保证一个节点的所有下游贡献已经到达。
+
+\subsection{梯度累计}
+
+一个节点可能被多条路径使用。例如 $y=x^2+x$ 中，$x$ 同时出现在两条支路。实现使用字典保存每个节点收到的梯度列表，处理节点前先求和，再调用该节点操作的梯度函数。叶节点没有需要继续传播的输入，但其累计梯度仍保留在 \code{grad} 中。
+
+若输出不是标量，\code{backward()} 接受显式的初始梯度；标量输出通常以全一 Tensor 作为种子。
+
+\section{测试}
+
+测试分为四组：
+
+\begin{enumerate}
+  \item 前向运算与 NumPy 结果比较；
+  \item 使用中心差分做数值梯度检查；
+  \item 检查 DFS 拓扑序满足依赖关系；
+  \item 构造含分支的计算图，检查梯度累计和自动微分结果。
+\end{enumerate}
+
+除作业基础用例外，测试还覆盖广播梯度归约、批量矩阵乘和高阶组合表达式。本次运行共 22 项测试，全部通过。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{report-assets/pytest.png}
+\caption{Lab 5 自动微分测试结果}
+\end{figure}
+
+\section{运行方式}
+
+\begin{lstlisting}[language=bash]
+python -m pytest -q
+\end{lstlisting}
+
+也可以分别运行 \code{test\_task1\_forward.py}、\code{test\_task1\_backward.py}、\code{test\_task2\_topo\_sort.py} 和 \code{test\_task2\_auto\_diff.py}，便于定位错误。
+
+\section{结论}
+
+本实验完成了从运算符到整张计算图的反向传播。实现中最容易出错的部分是广播梯度和多路径累计；数值梯度检查与额外的批量矩阵乘测试分别覆盖了这两类问题。当前执行器按需递归计算并保留缓存，尚未实现计算图释放和原地算子，这些优化可以在训练框架中继续补充。
+
+\end{document}

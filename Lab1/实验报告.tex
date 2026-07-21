@@ -1,0 +1,190 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Lab 1 实验报告}}
+
+\begin{document}
+\reporttitle{Lab 1：CIFAR-10 图像分类}{使用 PyTorch 实现并训练 LeNet}
+
+\begin{reportsummary}
+本实验使用 PyTorch 完成 CIFAR-10 分类任务。实现包括数据增强、LeNet、交叉熵损失、SGD 训练以及整体和分类别准确率统计。模型训练 10 个 epoch，并额外比较了动量系数为 0 与 0.9 时的损失曲线和测试结果。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+\begin{table}[H]
+\centering
+\caption{Lab 1 复验环境}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB RAM \\
+图形处理器 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB 显存，驱动 581.80 \\
+Python 环境 & Python 3.12.7，PyTorch 2.8.0+cu128，TorchVision 0.23.0+cu128 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+动量系数为 0 的补充实验在上述环境中运行。动量系数为 0.9 的结果来自原实验保留的 TensorBoard 日志和测试输出；旧日志没有完整记录软件版本，因此两组结果只用于比较收敛趋势。
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\caption{Lab 1 主要文件}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+路径 & 作用 \\
+\midrule
+\code{test.py} & 数据处理、LeNet、训练、测试与日志记录 \\
+\code{report-assets/} & 测试输出截图与动量损失曲线 \\
+\code{实验报告.tex} & 实验报告的 LaTeX 源文件 \\
+\code{实验报告.pdf} & 编译后的匿名实验报告 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{实验目标}
+
+作业要求使用 PyTorch 完成一条可运行的图像分类流程：下载并处理 CIFAR-10，定义 LeNet，使用交叉熵和 SGD 训练 10 个 epoch，最后报告测试集整体准确率、分类别准确率与训练损失曲线。本实现将训练、测试和日志记录集中在 \code{test.py} 中，运行结束后保存模型参数和 TensorBoard 日志。
+
+\section{数据与模型}
+
+\subsection{数据处理}
+
+CIFAR-10 包含 10 个类别，输入为 $32\times32$ 的 RGB 图像。训练集依次使用随机水平翻转、四像素填充后的随机裁剪、张量转换与归一化；测试集只进行张量转换与归一化。各通道采用
+
+\[
+x' = \frac{x-0.5}{0.5}
+\]
+
+将像素值从 $[0,1]$ 映射到 $[-1,1]$。随机翻转与随机裁剪只作用于训练集，因而测试结果仍在未经随机扰动的 10,000 张图像上统计。
+
+训练和测试的 batch size 均为 32。训练数据启用随机打乱，测试数据保持固定次序。
+
+\subsection{LeNet}
+
+网络接受三通道图像，结构为
+
+\[
+3\xrightarrow{5\times5\ \mathrm{Conv}}6
+\xrightarrow{2\times2\ \mathrm{MaxPool}}6
+\xrightarrow{5\times5\ \mathrm{Conv}}16
+\xrightarrow{2\times2\ \mathrm{MaxPool}}16,
+\]
+
+卷积部分输出 $16\times5\times5$ 的特征图。展平后依次通过 $400\to120\to84\to10$ 的三层全连接网络。两层卷积和前两层全连接之后使用 ReLU，最后一层直接输出 10 个 logits；\code{CrossEntropyLoss} 在内部完成 log-softmax，因此模型末尾不再额外添加 Softmax。
+
+\section{训练方法}
+
+基准实验使用以下设置：
+
+\begin{table}[H]
+\centering
+\caption{训练超参数}
+\begin{tabular}{ll}
+\toprule
+项目 & 设置 \\
+\midrule
+训练轮数 & 10 \\
+损失函数 & Cross Entropy \\
+优化器 & SGD \\
+学习率 & 0.01 \\
+动量系数 & 0.9 \\
+权重衰减 & $10^{-4}$ \\
+batch size & 32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+每个 batch 依次清空梯度、执行前向计算、反向传播并更新参数。每轮将 batch loss 的平均值写入 TensorBoard。测试阶段切换至 \code{eval()}，并在 \code{torch.inference\_mode()} 中完成推理，避免建立反向传播图。
+
+\section{实验结果}
+
+\subsection{分类准确率}
+
+动量系数为 0.9 时，模型在 10,000 张测试图像上的整体准确率为 \result{62.98\%}。分类别结果见表~\ref{tab:class-accuracy}。
+
+\begin{table}[H]
+\centering
+\caption{CIFAR-10 分类别测试准确率}
+\label{tab:class-accuracy}
+\begin{tabularx}{0.78\linewidth}{YcYc}
+\toprule
+类别 & 准确率 & 类别 & 准确率 \\
+\midrule
+airplane & 66.00\% & automobile & 68.80\% \\
+bird & 48.50\% & cat & 49.90\% \\
+deer & 54.90\% & dog & 57.90\% \\
+frog & 68.50\% & horse & 58.80\% \\
+ship & 78.30\% & truck & 78.20\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.86\linewidth]{report-assets/test-accuracy.png}
+  \caption{动量系数为 0.9 时的测试输出}
+  \label{fig:test-output}
+\end{figure}
+
+车辆和船舶的轮廓较稳定，\code{ship} 与 \code{truck} 的准确率最高；\code{bird} 和 \code{cat} 的类内变化较大，并容易与其他动物类别混淆。这个差异也说明只报告整体准确率会掩盖各类别之间的识别难度。
+
+\subsection{损失曲线}
+
+训练损失在 10 个 epoch 内持续下降。动量系数为 0.9 时，平均训练损失从 1.6810 降至 0.8443；关闭动量后，损失从 2.2205 降至 1.3110，下降速度明显较慢。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\linewidth]{report-assets/momentum-loss-curves.png}
+  \caption{不同动量系数下的平均训练损失}
+  \label{fig:momentum-loss}
+\end{figure}
+
+\section{动量参数分析}
+
+普通 SGD 只沿当前梯度更新。加入动量后，优化器维护一个速度缓冲区：
+
+\[
+v_t = m v_{t-1} + g_t,
+\qquad
+\theta_t = \theta_{t-1} - \eta v_t,
+\]
+
+其中 $m$ 为动量系数，$g_t$ 为当前梯度，$\eta$ 为学习率。连续多个 batch 给出相近方向的梯度时，缓冲区会积累该方向的更新；梯度在某一方向来回波动时，历史项则能削弱单个 batch 带来的突变。
+
+\begin{table}[H]
+\centering
+\caption{动量实验对比}
+\begin{tabular}{cccc}
+\toprule
+动量系数 & 第 1 轮损失 & 第 10 轮损失 & 测试准确率 \\
+\midrule
+0 & 2.2205 & 1.3110 & 55.31\% \\
+0.9 & 1.6810 & 0.8443 & 62.98\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+在本次设置中，$m=0.9$ 的曲线从第一轮开始便低于 $m=0$，最终损失和测试误差也更低。两条曲线使用相同网络、数据处理和 10 轮训练设置，但来自两次独立运行：$m=0.9$ 使用原实验日志，$m=0$ 为当前环境中的补充复验。模型初始化和随机数据增强未固定为完全相同的随机序列，因此该对比用于观察趋势，而不作为严格的重复统计实验。
+
+动量也并非越大越好。过大的系数会保留过多历史方向，在损失谷底附近可能产生越过最优点的振荡；实际训练时仍需结合学习率共同调整。
+
+\section{运行方式}
+
+安装 PyTorch、TorchVision 与 TensorBoard 后，在 Lab1 目录执行：
+
+\begin{lstlisting}[language=bash]
+python test.py
+tensorboard --logdir runs
+\end{lstlisting}
+
+程序会自动选择 CUDA 或 CPU，下载 CIFAR-10，训练并测试模型，然后将参数保存为 \code{task1\_lenet\_cifar10.pth}。复验时应保留完整的 10 轮日志和测试输出，以便将损失曲线与最终模型对应起来。
+
+\end{document}

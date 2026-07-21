@@ -1,0 +1,162 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Final Project Task 3}}
+
+\begin{document}
+\reporttitle{Final Project Task 3}{自定义 CUDA 深度学习框架}
+
+\begin{reportsummary}
+本任务不使用现成深度学习框架完成模型计算。项目以 CUDA 实现 Tensor 和神经网络算子，用 pybind11 暴露到 Python，再由 Python 负责计算图、自动微分、优化器与模型组织。最终在 CIFAR-10 上训练 LeNet 和 MiniVGG。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+CUDA 扩展与 22 项框架测试已在下表环境中重新构建和运行。CIFAR-10 完整训练结果来自项目内保留的历史日志；原始训练没有完整记录机器与软件版本，因此当前配置只证明代码可构建、核心算子与自动微分测试可通过。
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，Build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB \\
+显卡 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB，驱动 581.80 \\
+CUDA 与编译器 & CUDA Toolkit 12.4，MSVC 19.44，CMake 4.2.0 \\
+Python 依赖 & Python 3.11.11，NumPy 2.4.1，pybind11 3.0.1，pytest 9.0.1 \\
+参考框架 & PyTorch 2.9.1+cpu，torchvision 0.24.1+cpu \\
+\bottomrule
+\end{tabularx}
+\caption{CUDA 扩展复验环境}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+路径 & 内容 \\
+\midrule
+\code{src/} & CUDA Tensor、算子、pybind11 绑定与 CMake 配置 \\
+\code{mytorch/} & Python 计算图、自动微分、模块和优化器 \\
+\code{main.py} & CIFAR-10 训练入口 \\
+\code{models.py}、\code{utils.py} & 网络定义与训练辅助函数 \\
+\code{setup.py}、\code{check\_install.py} & 扩展构建和安装检查 \\
+\code{result\_*/} & 历史训练曲线与运行结果 \\
+\code{report-assets/} & 报告使用的测试截图 \\
+\code{Task3.tex}、\code{Task3.pdf} & 实验报告源码与成品 \\
+\bottomrule
+\end{tabularx}
+\caption{Task 3 文件结构}
+\end{table}
+
+\section{系统结构}
+
+项目分为三层：
+
+\begin{enumerate}
+  \item \textbf{CUDA 后端}：管理设备内存，并实现逐元素运算、矩阵乘、卷积、池化、Softmax 与交叉熵；
+  \item \textbf{pybind11 边界}：把 C++ Tensor 和算子封装为 \code{mytensor}，完成 NumPy 与设备 Tensor 的复制；
+  \item \textbf{Python 前端}：构建计算图、执行反向传播，实现 SGD/Adam，并用模块类组织网络。
+\end{enumerate}
+
+输入数据由 torchvision 读取，再经 NumPy 送入自定义 Tensor。PyTorch 不参与模型的前向、反向和参数更新。
+
+\section{CUDA 后端}
+
+\subsection{Tensor 与基础算子}
+
+Tensor 保存形状、设备和连续单精度存储。CUDA 算子采用 grid-stride loop；矩阵乘法调用 cuBLAS。卷积仍使用 \code{im2col}、矩阵乘和 \code{col2im}，因此同一套矩阵运算可以复用到全连接和卷积。
+
+后端除前几次作业的算子外，还补充了训练所需的逐元素加减乘除、平方根、reshape、broadcast、summation、flatten 等接口。交叉熵在 CUDA 侧直接接收类别索引，返回 batch 均值损失及 logits 梯度。
+
+\subsection{Python 扩展}
+
+\code{Tensor.from\_numpy()} 把输入和参数送到 GPU，\code{numpy()} 负责结果回传。绑定后的对象被 Python 计算图节点作为 \code{cached\_data} 保存，因此同一个自动微分实现既能操作 NumPy，也能操作 CUDA Tensor。
+
+\section{自动微分与优化器}
+
+每个运算符保存输入节点和梯度规则。前向时建立有向无环图；反向时从损失节点开始进行拓扑排序，并逆序累计梯度。分支节点的多份梯度在执行其梯度规则前先求和。
+
+SGD 支持动量和权重衰减。Adam 为每个参数保留时间步、一阶矩与二阶矩，并完成偏差修正。两种优化器直接更新 Tensor 的缓存数据，不依赖 PyTorch 的 \code{Optimizer}。
+
+\section{网络与数据}
+
+CIFAR-10 仍使用 45000/5000 的训练/验证划分，并保留独立测试集。训练增强和归一化与 Task 1 相同。
+
+LeNet 与 Task 1 的结构一致。自定义 MiniVGG 使用三组双卷积块，通道为 64、128、256，每组后接最大池化；最后通过 $4\times4$ 最大池化模拟全局池化，dropout 0.5 后接 256 到 10 的线性分类器。由于框架尚未实现 Batch Normalization，这个 MiniVGG 与 Task 1 的版本并不完全相同。
+
+\section{正确性验证}
+
+训练前先验证扩展能加载，再运行来自自动微分阶段的前向、数值梯度、拓扑排序和反向传播测试。本次重新构建后的扩展通过基础检查，22 项 Python 测试全部通过。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{report-assets/framework-tests.png}
+\caption{自定义扩展与计算图测试}
+\end{figure}
+
+这些测试主要覆盖计算图和基础算子；端到端 CIFAR-10 训练则进一步检查卷积网络在长时间迭代中能否稳定降低损失。
+
+\section{CIFAR-10 实验}
+
+保留的完整训练记录如下。所有实验均使用 CUDA 后端、权重衰减 $5\times10^{-4}$；SGD 动量为 0.9。
+
+\begin{table}[H]
+\centering
+\caption{自定义框架训练结果}
+\small
+\begin{tabular}{lccrccc}
+\toprule
+模型 & Batch & 优化器 & Epoch & 验证准确率 & 测试准确率 & 时间 \\
+\midrule
+LeNet & 64  & SGD  & 30  & 66.44\% & 67.11\% & 2172.7 s \\
+LeNet & 128 & SGD  & 30  & 67.86\% & 68.87\% & 1312.3 s \\
+MiniVGG & 128 & SGD & 50  & 85.80\% & 86.12\% & 2383.0 s \\
+MiniVGG & 256 & SGD & 50  & 84.72\% & 84.45\% & 1930.1 s \\
+MiniVGG & 128 & SGD & 100 & 87.10\% & 86.43\% & 5063.1 s \\
+MiniVGG & 128 & Adam & 50 & 63.38\% & 63.05\% & 1984.6 s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tabular}{cc}
+\includegraphics[width=0.47\linewidth]{result_lenet_SGD_2/acc_curve.png} &
+\includegraphics[width=0.47\linewidth]{result_minivgg_SGD_3/acc_curve.png}
+\end{tabular}
+\caption{LeNet batch 128（左）与 MiniVGG 100 epoch（右）的准确率曲线}
+\end{figure}
+
+LeNet 把 batch 从 64 增到 128 后，训练时间减少约 40\%，测试准确率提高 1.76 个百分点。MiniVGG 在 batch 128、50 个 epoch 时达到 86.12\%；延长到 100 个 epoch 后验证准确率继续提高，但测试准确率只增加 0.31 个百分点。
+
+MiniVGG 的 Adam 结果明显低于 SGD，说明当前 Adam 学习率与框架实现下的模型不匹配。该结果不能概括两种优化器的一般优劣，只表明这组超参数没有得到充分调优。
+
+\section{构建与复现}
+
+\begin{lstlisting}[language=bash]
+cmake -S src -B build
+cmake --build build --config Release
+
+$env:PYTHONPATH = "$(Resolve-Path build/Release);$PWD"
+python check_install.py
+python -m pytest -q mytorch
+
+python main.py --cuda --model lenet --optimizer sgd \
+  --epochs 30 --batch-size 128 \
+  --output-dir result_lenet_SGD_2
+\end{lstlisting}
+
+MiniVGG 可通过替换 \code{--model}、\code{--epochs}、\code{--batch-size} 和输出目录复现。训练会保存 JSON 日志及损失、准确率曲线。
+
+\section{讨论与结论}
+
+该框架完成了从 CUDA 算子到 Python 模型训练的完整链路，并在 CIFAR-10 上达到 86.43\% 的测试准确率。与 PyTorch 版本相比，主要性能损失来自频繁的 Python/CUDA 边界调用、同步、结果回传和缺少算子融合；模型侧还缺少 Batch Normalization。尽管如此，训练曲线和单元测试证明前向、自动微分与参数更新可以协同工作，达到了 Task 3 的核心目标。
+
+\end{document}

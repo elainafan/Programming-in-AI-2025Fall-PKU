@@ -1,0 +1,145 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Final Project Task 1}}
+
+\begin{document}
+\reporttitle{Final Project Task 1}{PyTorch CIFAR-10 图像分类}
+
+\begin{reportsummary}
+本任务使用 PyTorch 在 CIFAR-10 上训练卷积神经网络。实现包含 LeNet 基线和更深的 MiniVGG，并统一使用训练增强、独立验证集、余弦学习率调度和最佳验证模型保存。报告中的完整训练结果来自项目中保留的实验日志与曲线。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+当前代码检查与复现实验使用的环境如下。报告中的完整训练结果来自目录内保留的历史日志和曲线；原始训练没有完整记录硬件型号与软件版本，因此不能据此断言当时使用了同一套环境。
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，Build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB \\
+显卡 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB，驱动 581.80 \\
+Python & 3.12.7 \\
+计算环境 & PyTorch 2.8.0+cu128，torchvision 0.23.0+cu128，CUDA 可用 \\
+\bottomrule
+\end{tabularx}
+\caption{当前代码检查与复现环境}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+路径 & 内容 \\
+\midrule
+\code{main.py} & 训练入口、参数解析、数据集划分与训练循环 \\
+\code{models.py} & LeNet 与 MiniVGG 网络定义 \\
+\code{utils.py} & 日志、随机种子、曲线绘制和辅助函数 \\
+\code{results\_lenet/} & LeNet 历史训练曲线 \\
+\code{results\_minivgg/} & MiniVGG 历史训练曲线 \\
+\code{Task1.tex}、\code{Task1.pdf} & 实验报告源码与成品 \\
+\bottomrule
+\end{tabularx}
+\caption{Task 1 文件结构}
+\end{table}
+
+\section{任务与数据}
+
+目标是在不使用测试集参与训练的前提下完成 CIFAR-10 十分类。50000 张训练图像按固定随机种子划分为 45000 张训练样本和 5000 张验证样本；官方 10000 张测试图像只在训练完成并恢复最佳验证模型后评估一次。
+
+训练图像使用随机水平翻转和带 4 像素 padding 的随机裁剪，验证与测试只做张量转换和通道归一化。训练集另建一份无增强视图，仅用于记录干净训练准确率。
+
+\section{模型}
+
+\subsection{LeNet}
+
+LeNet 使用两组 $5\times5$ 卷积与 $2\times2$ 最大池化，通道数依次为 3、6、16；展平后依次通过 120、84、10 维全连接层。它参数少、运行路径短，适合作为训练流程的基线。
+
+\subsection{MiniVGG}
+
+MiniVGG 包含三个卷积块，每块有两个 \code{Conv-BN-ReLU}：
+
+\[
+3\rightarrow64\rightarrow64
+\rightarrow128\rightarrow128
+\rightarrow256\rightarrow256.
+\]
+
+每个块末尾使用最大池化把空间尺寸减半。最后用自适应平均池化得到 $256\times1\times1$ 特征，经 dropout 0.2 后映射到十个类别。与 LeNet 相比，MiniVGG 的卷积深度和通道数更大，Batch Normalization 也改善了优化稳定性。
+
+\section{训练方法}
+
+两组实验均使用交叉熵、SGD、动量 0.9、权重衰减 $5\times10^{-4}$，初始学习率为 0.01。学习率在全部 epoch 上使用余弦退火。随机种子固定为 42。
+
+\begin{table}[H]
+\centering
+\caption{训练配置}
+\begin{tabular}{lcccc}
+\toprule
+模型 & Epoch & Batch size & 混合精度 & 输出目录 \\
+\midrule
+LeNet & 30 & 64 & 否 & \code{results\_lenet} \\
+MiniVGG & 50 & 128 & 是 & \code{results\_minivgg} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+每轮结束后在验证集上计算准确率。只有验证准确率提高时才覆盖最佳模型；最终测试加载该检查点，因此表中的测试结果不等同于最后一个 epoch 的模型。
+
+\section{实验结果}
+
+\begin{table}[H]
+\centering
+\caption{CIFAR-10 完整训练结果}
+\begin{tabular}{lccc}
+\toprule
+模型 & 最佳验证准确率 & 测试准确率 & 训练时间 \\
+\midrule
+LeNet & 70.32\% & 70.26\% & 1362.27 s \\
+MiniVGG & 90.70\% & 89.97\% & 9769.58 s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tabular}{cc}
+\includegraphics[width=0.47\linewidth]{results_lenet/loss_curve.png} &
+\includegraphics[width=0.47\linewidth]{results_minivgg/loss_curve.png}
+\end{tabular}
+\caption{LeNet（左）与 MiniVGG（右）的训练损失}
+\end{figure}
+
+两条曲线都持续下降，没有出现数值发散。MiniVGG 的最终测试准确率比 LeNet 高 19.71 个百分点，但训练时间约为后者的 7.2 倍。验证与测试准确率相差不到一个百分点，说明固定验证集选出的检查点在独立测试集上保持了相近表现。
+
+MiniVGG 的收益来自更深的卷积特征提取、Batch Normalization 和更强的通道容量。代价是参数计算量、显存占用和训练时间明显增加。该对比的目的不是只追求最高准确率，而是给后续并行实验和自定义框架提供两个计算规模不同的模型。
+
+\section{复现方式}
+
+\begin{lstlisting}[language=bash]
+# LeNet
+python main.py --model lenet --epochs 30 --batch-size 64 \
+  --optimizer sgd --lr 0.01 --output-dir results_lenet
+
+# MiniVGG
+python main.py --model minivgg --epochs 50 --batch-size 128 \
+  --optimizer sgd --lr 0.01 --amp \
+  --output-dir results_minivgg
+\end{lstlisting}
+
+代码会自动下载 CIFAR-10、建立训练/验证划分、保存最佳模型和训练日志，并在结束时报告测试准确率。
+
+\section{结论}
+
+Task 1 建立了可复现的 PyTorch 训练基线。LeNet 用较低成本达到 70.26\%，MiniVGG 达到 89.97\%。相同的数据划分和训练入口将在 Task 2 中用于考察数据并行，在 Task 3 中则由自定义 CUDA 框架重新实现。
+
+\end{document}

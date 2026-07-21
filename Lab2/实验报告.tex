@@ -1,0 +1,163 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Lab 2 实验报告}}
+
+\begin{document}
+\reporttitle{Lab 2：Tensor 与激活函数}{CPU/GPU 内存管理及 CUDA 正反向计算}
+
+\begin{reportsummary}
+本实验实现了一个只存储单精度浮点数的 Tensor。底层存储由 RAII 对象管理，Tensor 可以在 CPU 与 GPU 之间显式迁移；在此基础上分别实现 ReLU、Sigmoid 的前向与反向计算。测试程序使用同一组输入和上游梯度同时执行 CPU 与 CUDA 路径，并逐项比较输出。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+\begin{table}[H]
+\centering
+\caption{Lab 2 编译与复验环境}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+项目 & 配置 \\
+\midrule
+操作系统 & Windows 11 专业版，build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB RAM \\
+图形处理器 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB 显存，驱动 581.80 \\
+工具链 & CUDA Toolkit 12.4，MSVC 19.44 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\caption{Lab 2 主要文件}
+\begin{tabularx}{\linewidth}{lY}
+\toprule
+路径 & 作用 \\
+\midrule
+\code{main.cu} & 构造测试数据并比较 CPU、GPU 结果 \\
+\code{tensor.h} & Tensor、设备类型和算子接口声明 \\
+\code{tensor.cu} & 内存管理、设备迁移与激活函数实现 \\
+\code{实验报告.tex}、\code{实验报告.pdf} & 实验报告源码与编译成品 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{实验目标}
+
+作业要求包含两部分：
+
+\begin{enumerate}
+  \item 实现 Tensor 的形状记录、内存分配与释放，并提供 \code{cpu()} 和 \code{gpu()}；
+  \item 在 CPU 与 GPU 上实现 ReLU、Sigmoid 的前向与反向传播。
+\end{enumerate}
+
+实现使用 C++17 和 CUDA，数据类型固定为 \code{float}。
+
+\section{Tensor 设计}
+
+\subsection{存储所有权}
+
+\code{Device} 负责一段连续存储。构造时根据设备类型调用 \code{new[]} 或 \code{cudaMalloc}，析构时对应调用 \code{delete[]} 或 \code{cudaFree}。因此，分配与释放被约束在同一个对象的生命周期中。
+
+\code{device\_ptr} 在 \code{std::shared\_ptr<Device>} 上补充了 \code{deep\_copy()}。普通 Tensor 拷贝共享底层存储；跨设备迁移则分配新存储，并按源设备和目标设备选择 \code{cudaMemcpy} 的方向。这样既避免了重复析构，也保证 \code{cpu()} 与 \code{gpu()} 返回的数据互不覆盖。
+
+\subsection{Tensor 元数据}
+
+Tensor 保存四项信息：
+
+\begin{itemize}
+  \item \code{shape}：各维长度；
+  \item \code{size}：所有维度之积；
+  \item \code{device}：当前位于 CPU 或 GPU；
+  \item \code{data}：托管底层存储的智能指针。
+\end{itemize}
+
+构造函数只计算一次元素总数。输出运算符遇到 GPU Tensor 时先复制到 CPU，再按 \code{shape} 递归打印。该实现没有加入切片、转置和步长视图，符合本次作业只要求基本内存管理的范围。
+
+\section{激活函数}
+
+\subsection{ReLU}
+
+前向计算为
+
+\[
+y = \max(x, 0).
+\]
+
+本实现与 PyTorch 对 $x=0$ 的处理一致，反向传播取
+
+\[
+\frac{\partial L}{\partial x} =
+\begin{cases}
+\dfrac{\partial L}{\partial y}, & x>0,\\
+0, & x\leq 0.
+\end{cases}
+\]
+
+\subsection{Sigmoid}
+
+前向计算为
+
+\[
+y = \sigma(x) = \frac{1}{1+\exp(-x)}.
+\]
+
+反向传播复用前向值：
+
+\[
+\frac{\partial L}{\partial x}
+=
+\frac{\partial L}{\partial y}\,y(1-y).
+\]
+
+CPU 路径用循环逐元素计算；CUDA 路径使用 grid-stride loop，每个线程处理若干元素。核函数完成后调用 \code{cudaDeviceSynchronize()}，保证返回 Tensor 前结果已经写完。
+
+\section{正确性验证}
+
+\subsection{测试数据}
+
+\code{main.cu} 构造形状为 $2\times3\times4$ 的 Tensor，元素均匀取自 $[-1,1)$；反向传播的上游梯度由固定随机种子 1017 生成。测试依次执行：
+
+\begin{enumerate}
+  \item CPU/GPU 迁移后打印输入，检查复制结果；
+  \item 在两种设备上执行 ReLU 与 Sigmoid 前向；
+  \item 使用同一上游梯度执行两种激活函数的反向传播；
+  \item 将 GPU 结果复制回主机，与 CPU 输出逐项比较。
+\end{enumerate}
+
+\subsection{复验结果}
+
+\begin{table}[H]
+\centering
+\caption{CPU 与 GPU 输出比较}
+\begin{tabularx}{0.86\linewidth}{Ycc}
+\toprule
+计算 & 观察到的差异 & 结论 \\
+\midrule
+CPU/GPU 数据迁移 & 打印值完全一致 & 复制方向正确 \\
+ReLU 前向 & 打印值完全一致 & 通过 \\
+ReLU 反向 & 打印值完全一致 & 通过 \\
+Sigmoid 前向 & 仅末位浮点舍入差异，量级小于 $10^{-7}$ & 通过 \\
+Sigmoid 反向 & 仅末位浮点舍入差异，量级小于 $10^{-7}$ & 通过 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+例如，输入 $-1$、$0$ 和 $11/12$ 的 Sigmoid 输出分别为 $0.26894143$、$0.5$ 和 $0.71436244$；ReLU 在非正输入上的输出与梯度均为零。CPU 和 GPU 的计算结果满足相同公式。
+
+\section{编译与运行}
+
+\begin{lstlisting}[language=bash]
+nvcc -std=c++17 -Xcompiler=/utf-8 \
+  main.cu tensor.cu -o build/lab2.exe
+./build/lab2.exe
+\end{lstlisting}
+
+本实现完成了作业要求的内存管理与四条激活函数计算路径。当前版本每次算子调用都会同步设备，便于调试但会牺牲流水执行效率；若继续扩展框架，应统一加入 CUDA 错误检查，并把同步交给更高层的执行器管理。
+
+\end{document}

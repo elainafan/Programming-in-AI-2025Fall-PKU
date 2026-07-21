@@ -1,0 +1,91 @@
+\usepackage[margin=2.35cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+
+\definecolor{ReportBlue}{HTML}{315E87}
+\definecolor{ReportLight}{HTML}{F4F7FA}
+\definecolor{ReportRule}{HTML}{CBD5DF}
+\definecolor{ReportCode}{HTML}{243447}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=ReportBlue,
+  urlcolor=ReportBlue,
+  citecolor=ReportBlue,
+  pdfauthor={},
+  pdflang={zh-CN}
+}
+
+\setmonofont{Consolas}[Scale=0.88]
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.35em}
+\setlength{\emergencystretch}{3em}
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{3}
+
+\setlist[itemize]{topsep=0.35em,itemsep=0.18em,parsep=0pt,leftmargin=2em}
+\setlist[enumerate]{topsep=0.35em,itemsep=0.18em,parsep=0pt,leftmargin=2.2em}
+
+\captionsetup{font=small,labelfont=bf,labelsep=quad}
+\renewcommand{\arraystretch}{1.22}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\lstset{
+  basicstyle=\ttfamily\small\color{ReportCode},
+  keywordstyle=\color{ReportBlue}\bfseries,
+  commentstyle=\color{black!55},
+  stringstyle=\color{teal!65!black},
+  numbers=left,
+  numberstyle=\scriptsize\color{black!45},
+  numbersep=8pt,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  frame=single,
+  rulecolor=\color{ReportRule},
+  backgroundcolor=\color{ReportLight},
+  xleftmargin=0.6em,
+  framexleftmargin=0.4em,
+  tabsize=4
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small 人工智能中的编程}
+\fancyhead[R]{\small 匿名实验报告}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{14pt}
+
+\newcommand{\reporttitle}[2]{%
+  \begin{titlepage}
+    \centering
+    \vspace*{3.2cm}
+    {\color{ReportBlue}\rule{0.18\textwidth}{3pt}}\\[1.2cm]
+    {\zihao{1}\bfseries #1\par}
+    \vspace{0.8cm}
+    {\zihao{-3}\color{black!65}#2\par}
+    \vfill
+    {\large 匿名实验记录\par}
+    \vspace{2.2cm}
+  \end{titlepage}
+}
+
+\newenvironment{reportsummary}
+  {\begin{quote}\small\color{black!72}\noindent}
+  {\end{quote}}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\result}[1]{\textbf{#1}}

@@ -1,0 +1,158 @@
+\documentclass[11pt,a4paper]{ctexart}
+\input{../../report-style.tex}
+
+\hypersetup{pdftitle={人工智能中的编程 Final Project Bonus}}
+
+\begin{document}
+\reporttitle{Final Project Bonus}{自定义框架上的 TinyImageNet 实验}
+
+\begin{reportsummary}
+Bonus 原要求使用自定义框架训练完整 ImageNet。受当时可用显存、训练时间和调试成本限制，实际完成的是 TinyImageNet 版本。本报告只陈述已经运行的 TinyImageNet 实验，不把它表述为完整 ImageNet 结果。
+\end{reportsummary}
+
+\tableofcontents
+\clearpage
+
+\section{实验环境}
+
+自定义 CUDA 扩展与基础测试已在下表环境中复验。TinyImageNet 完整训练结果来自目录内保留的历史日志与曲线，当时的精确硬件型号和软件版本没有完整记录；本节不把当前机器写成历史训练机器。
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+项目 & 当前复验配置 \\
+\midrule
+操作系统 & Windows 11 专业版，Build 26200 \\
+处理器与内存 & Intel Core i7-14650HX，15.8 GB \\
+显卡 & NVIDIA GeForce RTX 4060 Laptop GPU，8 GB，驱动 581.80 \\
+CUDA 与编译器 & CUDA Toolkit 12.4，MSVC 19.44，CMake 4.2.0 \\
+Python 依赖 & Python 3.11.11，NumPy 2.4.1，pybind11 3.0.1，pytest 9.0.1 \\
+参考框架 & PyTorch 2.9.1+cpu，torchvision 0.24.1+cpu \\
+\bottomrule
+\end{tabularx}
+\caption{当前代码与扩展复验环境}
+\end{table}
+
+\section{文件结构}
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{0.94\linewidth}{lY}
+\toprule
+路径 & 内容 \\
+\midrule
+\code{src/} & 自定义 CUDA Tensor、算子与 Python 绑定 \\
+\code{mytorch/} & 计算图、自动微分、网络模块与优化器 \\
+\code{main.py} & TinyImageNet 训练入口 \\
+\code{models.py}、\code{utils.py} & 网络结构和训练辅助函数 \\
+\code{prepare\_tiny\_imagenet.py} & TinyImageNet 数据目录整理工具 \\
+\code{setup.py} & CUDA 扩展构建入口 \\
+\code{result\_*/} & 历史训练曲线与运行结果 \\
+\code{Bonus.tex}、\code{Bonus.pdf} & 实验报告源码与成品 \\
+\bottomrule
+\end{tabularx}
+\caption{Bonus 文件结构}
+\end{table}
+
+\section{任务边界}
+
+TinyImageNet 包含 200 个类别，每类 500 张训练图像，图像分辨率为 $64\times64$。它比 CIFAR-10 的类别更多、分辨率更高，但规模仍远小于完整 ImageNet。
+
+本实验使用 100000 张训练图像和带标签的验证集。TinyImageNet 官方测试集没有公开标签，因此代码把验证 loader 同时返回给最终评估接口。两者本质上是同一批数据，本报告只报告一次验证准确率，不列出独立“测试准确率”。
+
+\section{数据处理}
+
+原生 $64\times64$ 路径的训练增强包括：
+
+\begin{itemize}
+  \item padding 8 后随机裁剪回 $64\times64$；
+  \item 随机水平翻转；
+  \item 亮度、对比度和饱和度各 0.2 的 ColorJitter；
+  \item 使用 TinyImageNet 的通道均值 $(0.4802,0.4481,0.3975)$ 与标准差 $(0.2302,0.2265,0.2262)$ 归一化。
+\end{itemize}
+
+验证数据只做张量转换和归一化。另保留 $32\times32$ resize 路径，用于比较直接复用 CIFAR 网络时的信息损失。
+
+\section{模型调整}
+
+\subsection{MiniVGG}
+
+基础 MiniVGG 沿用 Task 3 的三组双卷积块，并把输入缩放为 $32\times32$。这种做法计算量较小，但会丢失一部分空间细节。
+
+\subsection{MiniVGG64}
+
+MiniVGG64 保持 $64\times64$ 输入。三次 $2\times2$ 最大池化后，特征图从 64 降到 8；再增加一次 $2\times2$ 池化得到 $256\times4\times4$，展平为 4096 维后映射到 200 个类别。分类前使用 dropout 0.5。
+
+模型仍只依赖自定义 CUDA 卷积、池化、线性、激活、交叉熵和自动微分，没有调用 PyTorch 网络层。
+
+\section{训练配置}
+
+实验均使用 batch size 256，训练 50 个 epoch。优化器为带动量 0.9 的 SGD；在第 20、40 个 epoch 将学习率乘以 0.1。各版本差异如下：
+
+\begin{table}[H]
+\centering
+\caption{TinyImageNet 实验配置}
+\begin{tabularx}{0.96\linewidth}{lcccY}
+\toprule
+实验 & 输入 & 初始学习率 & 权重衰减 & 训练增强 \\
+\midrule
+Original & $32^2$ & 0.01 & $5\times10^{-4}$ & 水平翻转 \\
+MiniVGG64 v1 & $64^2$ & 0.01 & $5\times10^{-4}$ & 水平翻转 \\
+Final 1 & $64^2$ & 0.01 & $10^{-3}$ & 裁剪、翻转、ColorJitter \\
+Final 2 & $64^2$ & 0.02 & $10^{-3}$ & 裁剪、翻转、ColorJitter \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{实验结果}
+
+\begin{table}[H]
+\centering
+\caption{保留日志中的验证集结果}
+\begin{tabular}{lccc}
+\toprule
+实验 & 验证准确率 & 训练时间 & 曲线是否保留 \\
+\midrule
+Original & 32.15\% & 6798.0 s & 否 \\
+MiniVGG64 v1 & 44.93\% & 6977.7 s & 是 \\
+Final 1 & 45.24\% & 6943.5 s & 是 \\
+Final 2 & 48.89\% & 6861.9 s & 是 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tabular}{cc}
+\includegraphics[width=0.47\linewidth]{result_3/loss_curve.png} &
+\includegraphics[width=0.47\linewidth]{result_3/acc_curve.png}
+\end{tabular}
+\caption{Final 2 的训练损失与准确率曲线}
+\end{figure}
+
+保持原生分辨率后，MiniVGG64 v1 比 $32\times32$ 基线提高 12.78 个百分点，说明直接缩小图像确实损失了分类信息。加入更强数据增强、学习率衰减并提高权重衰减后，验证准确率继续上升；Final 2 最终达到 48.89\%。
+
+四组训练耗时都在约 1.9 小时量级。$64\times64$ 模型计算更多，但该表只保留总墙钟时间，没有逐层 profiling，不能据此精确分解数据加载、卷积和 Python 调度的成本。
+
+\section{正确性与复现}
+
+Bonus 目录的自定义框架重新运行了 22 项自动微分与算子测试，全部通过。完整训练可按以下方式启动：
+
+\begin{lstlisting}[language=bash]
+python prepare_tiny_imagenet.py
+
+python main.py --cuda --dataset tinyimagenet \
+  --model minivgg64 --optimizer sgd \
+  --epochs 50 --batch-size 256 \
+  --lr 0.02 --weight-decay 0.001 \
+  --output-dir result_3
+\end{lstlisting}
+
+运行前需要按 Task 3 的方式构建本目录自己的 \code{mytensor} 扩展，且不能混用 Task 3 的二进制产物。
+
+\section{结论}
+
+该实验把自定义框架从 CIFAR-10 扩展到 200 类、$64\times64$ 输入，并以 MiniVGG64 达到 48.89\% 的验证准确率。它验证了框架处理更大分类任务的能力，但没有完成原题要求的完整 ImageNet 训练。若继续推进，首先需要降低 Python 调度和显存开销，再补充 Batch Normalization、检查点保存和真正独立的测试评估。
+
+\end{document}
